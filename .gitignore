@@ -1,0 +1,13 @@
+node_modules/
+dist/
+runtime/
+payload*.zip
+*.exe
+*.dll
+*.bin
+*.log
+*.wav
+connection.json
+.env
+.env.*
+*.user
