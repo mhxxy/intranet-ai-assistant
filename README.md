@@ -1,12 +1,12 @@
-# 内网助手
+# NextChat（内网离线版）
 
-Windows 10/11 x64 桌面客户端，通过界面填写内网 OpenAI 兼容接口地址、API Key 和模型 ID。支持多轮聊天、流式回答、历史记录和本机离线语音转文字。聊天大模型部署在你的内网服务器上，**不包含在安装包中**。
+Windows 10/11 x64 桌面客户端，通过中文界面填写内网 OpenAI 兼容接口地址、API Key 和模型 ID。支持多轮聊天、流式回答、历史预览与搜索、对话置顶和本机离线语音转文字。聊天大模型部署在你的内网服务器上，**不包含在安装包中**。
 
 ![桌面界面](docs/桌面界面.png)
 
 ## 下载和使用
 
-从本仓库的 **Releases** 下载 `IntranetAssistant-OfflineVoice-2.1.2.exe`。首次启动会在当前 Windows 用户目录解压运行组件，无须管理员权限。打开左下角设置，填写内网接口地址、Key 和实际部署的模型 ID，先点击“测试连接”，再保存。
+从本仓库的 **Releases** 下载 `NextChat-Offline-2.2.0.exe`。首次启动会在当前 Windows 用户目录解压运行组件，无须管理员权限。打开左下角设置，填写内网接口地址、Key 和实际部署的模型 ID，先点击“测试连接”，再保存。
 
 接口地址示例：`http://192.168.1.100:8000/v1`。只填域名或端口时默认追加 `/v1/chat/completions`；填写自定义前缀时追加 `/chat/completions`。认证方式为 `Authorization: Bearer <API Key>`。如果网关没有提供标准的 `GET /v1/models` 列表，可以直接手动填写模型 ID。
 
@@ -14,7 +14,7 @@ Windows 10/11 x64 桌面客户端，通过界面填写内网 OpenAI 兼容接口
 
 ## 截图
 
-- [深色聊天](docs/深色聊天.png)
+- [聊天界面](docs/聊天界面.png)
 - [连接设置](docs/连接设置.png)
 
 ## 安全与数据
@@ -24,7 +24,7 @@ Windows 10/11 x64 桌面客户端，通过界面填写内网 OpenAI 兼容接口
 - 发生错误时界面会显示提醒，并在当前用户目录的 `diagnostics.log` 记录时间、操作环节和简短错误信息；设置页可导出报错日志。日志不记录 Key 或聊天正文，分享前仍建议检查内容。
 - 客户端不需要云账号，不加载外部界面资源，也不自动更新。
 - 请勿把真实 API Key、聊天记录、`connection.json` 或带密钥的截图上传到仓库或 Issue。
-- 本项目是独立客户端，不是 OpenAI 官方 ChatGPT。
+- 本项目是独立客户端，不是 OpenAI 官方 ChatGPT，也不是 NextChat 官方发行版。界面参考 [NextChat](https://github.com/ChatGPTNextWeb/NextChat) 的侧栏、卡片和配色，使用其开源图标素材；原项目采用 MIT 许可证，许可文本见 [NextChat-LICENSE.txt](docs/NextChat-LICENSE.txt)。客户端界面及语音资源均随 EXE 打包，不加载远程脚本或在线字体。
 
 ## 常见连接提示
 

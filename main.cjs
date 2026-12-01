@@ -1,6 +1,9 @@
 const {app,BrowserWindow,ipcMain,safeStorage,dialog,clipboard,session}=require('electron');
 const fs=require('node:fs'),path=require('node:path');const core=require('./core.cjs');
-app.setName('内网助手');app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('disable-component-update');app.commandLine.appendSwitch('disable-domain-reliability');
+// Keep the existing user-data folder when changing the visible product name.
+const userDataPath=path.join(app.getPath('appData'),'内网助手');
+fs.mkdirSync(userDataPath,{recursive:true});
+app.setName('NextChat');app.setPath('userData',userDataPath);app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('disable-component-update');app.commandLine.appendSwitch('disable-domain-reliability');
 if(process.env.INTRANET_TEST_DATA)app.setPath('userData',process.env.INTRANET_TEST_DATA);
 let win,settings={},active=null;const configFile=()=>path.join(app.getPath('userData'),'connection.json');
 const logFile=()=>path.join(app.getPath('userData'),'diagnostics.log');
@@ -16,12 +19,12 @@ app.whenReady().then(()=>{
  session.defaultSession.webRequest.onBeforeRequest((details,cb)=>cb({cancel:!details.url.startsWith('file://')&&!details.url.startsWith('devtools://')}));
  session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc===win?.webContents&&permission==='media');
  session.defaultSession.setPermissionRequestHandler((wc,permission,cb,details)=>cb(wc===win?.webContents&&permission==='media'&&details.mediaTypes?.every(t=>t==='audio')));
- win=new BrowserWindow({width:1440,height:920,frame:false,minWidth:860,minHeight:620,title:'内网助手',backgroundColor:'#181818',autoHideMenuBar:true,icon:path.join(__dirname,'app.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false}});
+ win=new BrowserWindow({width:1440,height:920,frame:false,minWidth:860,minHeight:620,title:'NextChat',backgroundColor:'#ffffff',autoHideMenuBar:true,icon:path.join(__dirname,'app.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false}});
  win.removeMenu();win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
  handle('window:action',action=>{if(action==='minimize')win.minimize();if(action==='maximize')win.isMaximized()?win.unmaximize():win.maximize();if(action==='closeWindow')win.close();});
  handle('voice:transcribe',data=>require('./speech.cjs').transcribe(data));
  handle('diagnostics:report',data=>{if(!data||!['voice:record','ui'].includes(data.operation)||typeof data.message!=='string')throw Error('日志内容无效。');logError(data.operation,data.message.slice(0,500));return true;});
- handle('diagnostics:export',async()=>{if(!fs.existsSync(logFile()))return false;const r=await dialog.showSaveDialog(win,{defaultPath:'内网助手-报错日志.txt',filters:[{name:'文本日志',extensions:['txt']}]});if(r.canceled)return false;fs.copyFileSync(logFile(),r.filePath);return true;});
+ handle('diagnostics:export',async()=>{if(!fs.existsSync(logFile()))return false;const r=await dialog.showSaveDialog(win,{defaultPath:'NextChat-报错日志.txt',filters:[{name:'文本日志',extensions:['txt']}]});if(r.canceled)return false;fs.copyFileSync(logFile(),r.filePath);return true;});
  handle('config:get',()=>publicConfig());
  handle('config:save',data=>{validate(data);const c=resolved(data);if(!c.model.trim())throw Error('请填写或选择模型名称。');if(c.apiKey&&!safeStorage.isEncryptionAvailable())throw Error('Windows 加密服务不可用，未保存 API Key。');settings={apiBase:c.apiBase,model:c.model.trim(),encryptedKey:c.apiKey?safeStorage.encryptString(c.apiKey).toString('base64'):'',systemPrompt:String(c.systemPrompt||'').slice(0,20000),stream:c.stream!==false,theme:c.theme==='dark'?'dark':'light'};fs.mkdirSync(path.dirname(configFile()),{recursive:true});const tmp=configFile()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(settings,null,2));fs.renameSync(tmp,configFile());return publicConfig();});
  handle('models:list',async data=>{validate(data);const c=resolved(data),ac=new AbortController(),timer=setTimeout(()=>ac.abort(),15000);try{const r=await core.request(c,'/models',null,ac.signal);let body='';for await(const part of r){body+=part;if(body.length>2000000){r.destroy();throw Error('模型列表过大。');}}const d=JSON.parse(body);if(!Array.isArray(d.data))throw Error('该接口没有返回 OpenAI 标准模型列表。请手动填写管理员提供的模型 ID；这不代表聊天接口不可用。');return d.data.map(x=>x.id).filter(x=>typeof x==='string').slice(0,500);}finally{clearTimeout(timer);}});
