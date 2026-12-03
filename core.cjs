@@ -179,4 +179,47 @@ async function complete(config, messages, onToken, signal) {
   } finally { res.destroy(); }
 }
 
-module.exports = { normalize, privateAddress, request, complete };
+function isImageModel(model) {
+  return /^(gpt-image(?:-|$)|chatgpt-image(?:-|$))/i.test(String(model || ''));
+}
+
+async function generateImage(config, prompt, signal) {
+  if (!isImageModel(config.model)) throw Error('当前模型不是图片生成模型。');
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 10000)
+    throw Error('图片描述不能为空，且不能超过 10000 字。');
+  const res = await request(config, '/images/generations', {
+    model: config.model,
+    prompt: prompt.trim(),
+    n: 1,
+  }, signal);
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of res) {
+    length += chunk.length;
+    if (length > 50 * 1024 * 1024) {
+      res.destroy();
+      throw Error('图片响应超过 50 MB，已停止接收。');
+    }
+    chunks.push(chunk);
+  }
+  let data;
+  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw Error('图片接口没有返回有效 JSON。'); }
+  const item = data?.data?.[0];
+  if (typeof item?.b64_json !== 'string') {
+    if (item?.url) throw Error('图片接口只返回了网址；当前离线客户端需要返回 b64_json 图片数据。');
+    throw Error('图片接口没有返回 data[0].b64_json。');
+  }
+  const encoded = item.b64_json;
+  if (!encoded || encoded.length > 45 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+    throw Error('图片数据不是有效的 Base64，或大小超过限制。');
+  const bytes = Buffer.from(encoded, 'base64');
+  let mime;
+  if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) mime = 'image/png';
+  else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) mime = 'image/jpeg';
+  else if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') mime = 'image/webp';
+  else throw Error('图片格式不受支持；仅支持 PNG、JPEG、WebP。');
+  return { bytes, mime };
+}
+
+module.exports = { normalize, privateAddress, request, complete, isImageModel, generateImage };

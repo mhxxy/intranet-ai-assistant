@@ -244,6 +244,8 @@ h1 { font-size:28px; font-weight:650; }
 .home .footnote { display:block; }
 .message.user .content { border:1px solid var(--line); }
 .assistant .label { color:var(--accent); }
+.generated-image { display:block; max-width:min(720px,100%); max-height:620px; border:1px solid var(--line); border-radius:14px; box-shadow:0 7px 24px #17374418; object-fit:contain; background:var(--side); }
+.image-caption { display:block; margin-top:8px; color:var(--muted); font-size:11px; }
 dialog { border:1px solid var(--line); box-shadow:0 24px 80px #08243248; }
 .settings-top { background:var(--side); border-color:var(--line); }
 .settings-tabs { background:var(--side); }
@@ -251,6 +253,31 @@ dialog { border:1px solid var(--line); box-shadow:0 24px 80px #08243248; }
 #settingsForm input:not([type=checkbox]),#settingsForm textarea,
 body:not(.dark) #settingsForm input:not([type=checkbox]),
 body:not(.dark) #settingsForm textarea { background:var(--bg); border-color:var(--line); }
+.model-row { align-items:flex-start; }
+.model-picker { position:relative; flex:1; min-width:0; }
+.model-input-wrap { display:flex; gap:5px; align-items:center; }
+.model-input-wrap input { flex:1; min-width:0; }
+#settingsForm #toggleModels { width:32px; padding:10px 5px; font-size:17px; line-height:1; }
+#settingsForm #loadModels { flex-shrink:0; }
+.model-options {
+  position:absolute;
+  z-index:20;
+  top:calc(100% + 4px);
+  left:0;
+  right:0;
+  max-height:286px;
+  overflow-y:auto;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--bg);
+  box-shadow:0 10px 30px #102f3c30;
+  scrollbar-width:auto;
+}
+.model-options.above { top:auto; bottom:calc(100% - 4px); }
+.model-options-count { position:sticky; top:0; z-index:1; padding:7px 10px; background:var(--side); border-bottom:1px solid var(--line); color:var(--muted); font-size:11px; }
+#settingsForm .model-option { display:block; width:100%; margin:0; padding:7px 11px; border:0; border-radius:0; background:var(--bg); text-align:left; white-space:normal; overflow-wrap:anywhere; font-size:12px; }
+#settingsForm .model-option:hover,#settingsForm .model-option[aria-selected="true"] { background:var(--hover); }
+.model-options-empty { padding:12px; color:var(--muted); font-size:12px; }
 .settings-buttons .primary { background:var(--accent); color:var(--onaccent); border-color:var(--accent); }
 @media(max-width:1050px) {
   aside { width:236px; }

@@ -29,3 +29,17 @@
 - 单文件 EXE 首次解压生成 app-2.2.0-nextchat/ready，NextChat.exe 进程成功启动；图标资源、语音资源和 NextChat 许可文本已包含在包内。
 - 新 EXE SHA-256: F6E7D498F20786622966302A7568A66974B25054177D4AD8FDDAE5CDC0420B6B。
 - 真实企业网关与实体麦克风仍未验证，EXE 尚未代码签名。
+
+补充验证（2026-12-02，2.2.1 本地试用版，未推送）
+- 模拟 OpenAI 标准 /v1/models 返回 20 个不同模型，设置中的自定义列表显示全部 20 项并可滚动查看；原生 datalist 造成的按当前输入值筛选而误以为缺项的问题已消除。
+- 验证列表选择、重新展开完整列表、关键字筛选、手动填写模型 ID、保存后重新打开设置；均通过。
+- 单文件 EXE 首次解压生成 app-2.2.1-nextchat/ready，NextChat.exe 成功启动；发行包保留本机语音模型与许可证。
+- 本地 EXE SHA-256: 813FC8A132863AEF7C33E0A0B0F07039F24B4ED0EE1159730704C460E8F37070。
+
+补充验证（2026-12-03，2.3.0）
+- 针对 CPA 返回的“图片模型只能使用 /v1/images/generations 或 /v1/images/edits”报错，新增图片模型识别和 OpenAI 图片生成请求。
+- 模拟网关确认 `gpt-image-2` 使用 POST `/v1/images/generations`，客户端校验 Base64 PNG/JPEG/WebP 并保存到本机；文字模型仍走 `/v1/chat/completions`。
+- 图片模型点击“测试连接”会显示专门提示，不再发送错误的文字聊天请求。
+- 真实 CPA 账号、图片额度和现场图片生成仍未验证。
+- Electron 模拟端到端验证：图片请求仅发送到 `/v1/images/generations`，返回后保存到本机、在界面显示，重启后历史图片仍可打开；图片模型测试连接显示提示且不发起错误的聊天请求，停止按钮可以取消生成。
+- 单文件 EXE 首次解压生成 app-2.3.0-nextchat/ready，NextChat.exe 成功启动；EXE SHA-256: 0130BC08717A89D3B3F6C9823784342CC7AB585E981D46EE9DB93986088A6D34。
