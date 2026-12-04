@@ -6,23 +6,23 @@ const { promisify } = require('node:util');
 const core = require('./core.cjs');
 
 const execFileAsync = promisify(execFile);
-const MAX_FILE = 128 * 1024;
+const MAX_FILE = 1024 * 1024;
 const MAX_OUTPUT = 32 * 1024;
 const TEMP_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_TEMP_ENTRIES = 10000;
 
 const tools = [
   { type: 'function', function: { name: 'list_files', description: '列出项目目录中的文件和子目录。path 为相对路径，空字符串表示项目根目录。', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
-  { type: 'function', function: { name: 'read_file', description: '读取项目内的 UTF-8 文本文件，单个文件上限 128 KB。可指定起始行和行数分段读取。', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, max_lines: { type: 'integer' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'read_file', description: '读取项目内的 UTF-8 文本文件，单个文件上限 1 MB。可指定起始行和行数分段读取。', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, max_lines: { type: 'integer' } }, required: ['path'] } } },
   { type: 'function', function: { name: 'replace_text', description: '在项目文件中把唯一匹配的旧文本替换为新文本。写入前用户会确认。', parameters: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } }, required: ['path', 'old_text', 'new_text'] } } },
-  { type: 'function', function: { name: 'write_file', description: '创建或完整覆盖项目内的 UTF-8 文本文件。写入前用户会确认。', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } },
-  { type: 'function', function: { name: 'run_command', description: '在项目根目录运行一条 PowerShell 命令，最长 60 秒。运行前用户会确认。', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
+  { type: 'function', function: { name: 'write_file', description: '创建或完整覆盖项目内最多 1 MB 的 UTF-8 文本文件。写入前用户会确认。', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } },
+  { type: 'function', function: { name: 'run_command', description: '在项目根目录运行一条 PowerShell 命令。长代码请用 write_file 分文件写入；命令运行前用户会确认，可手动停止。', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
 ];
 const computerTools = [
   { type: 'function', function: { name: 'inspect_storage', description: '只读检查本机系统盘的总容量、可用空间，以及当前用户临时文件中超过 24 小时的可清理候选。不会删除文件。', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: { name: 'clean_user_temp', description: '仅删除当前用户临时目录中超过 24 小时的普通文件；跳过链接、最近使用的文件和无法删除的文件。执行前用户会看到候选数量并确认。', parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: { name: 'empty_recycle_bin', description: '清空本机系统盘的回收站。执行前用户会确认；回收站内容无法通过此操作恢复。', parameters: { type: 'object', properties: {} } } },
-  ...tools.filter(item => ['list_files', 'read_file', 'run_command'].includes(item.function.name)).map(item => ({
+  ...tools.map(item => ({
     ...item, function: { ...item.function, description: item.function.description.replaceAll('项目目录', '本机系统盘').replaceAll('项目内', '本机系统盘内').replaceAll('项目根目录', '本机系统盘根目录') }
   })),
 ];
@@ -104,7 +104,7 @@ async function executeComputerTool(computer, name, args, approve, signal) {
     const after = diskSpace(root).free;
     return { result: `已清空 ${drive}: 盘当前用户回收站。清理前可用：${megabytes(before)}；清理后可用：${megabytes(after)}；实际增加：${megabytes(after - before)}。` };
   }
-  if (!['list_files', 'read_file', 'run_command'].includes(name)) throw Error(`本机模式不支持的工具：${name}`);
+  if (!tools.some(item => item.function.name === name)) throw Error(`本机模式不支持的工具：${name}`);
   return executeTool(root, name, args, approve, signal, { computer: true });
 }
 
@@ -149,7 +149,7 @@ function resolvePath(root, relative, mustExist = true) {
 function readText(file) {
   const stat = fs.statSync(file);
   if (!stat.isFile()) throw Error('目标不是普通文件。');
-  if (stat.size > MAX_FILE) throw Error('文件超过 128 KB，请缩小读取范围。');
+  if (stat.size > MAX_FILE) throw Error('文件超过 1 MB，请拆分文件或缩小读取范围。');
   const bytes = fs.readFileSync(file);
   try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw Error('文件不是有效的 UTF-8 文本。'); }
@@ -158,7 +158,6 @@ function readText(file) {
   return content;
 }
 
-function preview(value) { return String(value).slice(0, 1200); }
 
 async function executeTool(root, name, args, approve, signal, options = {}) {
   if (signal?.aborted) throw Error('已停止。');
@@ -187,8 +186,8 @@ async function executeTool(root, name, args, approve, signal, options = {}) {
     const before = readText(file);
     if (before.split(args.old_text).length !== 2) throw Error('旧文本必须在文件中恰好出现一次。');
     const after = before.replace(args.old_text, args.new_text);
-    if (Buffer.byteLength(after) > MAX_FILE) throw Error('修改后文件超过 128 KB。');
-    const allowed = await approve('修改文件', `文件：${args.path}\n\n原文：\n${preview(args.old_text)}\n\n替换为：\n${preview(args.new_text)}`);
+    if (Buffer.byteLength(after) > MAX_FILE) throw Error('修改后文件超过 1 MB。');
+    const allowed = await approve('修改文件', `文件：${args.path}\n\n原文：\n${args.old_text}\n\n替换为：\n${args.new_text}`);
     if (!allowed) return { denied: true, result: '用户取消了文件修改。' };
     if (signal?.aborted) throw Error('已停止。');
     if (readText(resolvePath(root, args.path)) !== before) throw Error('确认期间文件已变化，请重新读取后再修改。');
@@ -196,13 +195,13 @@ async function executeTool(root, name, args, approve, signal, options = {}) {
     return { result: `已修改 ${args.path}` };
   }
   if (name === 'write_file') {
-    if (typeof args.content !== 'string' || Buffer.byteLength(args.content) > MAX_FILE) throw Error('写入内容必须是小于 128 KB 的文本。');
+    if (typeof args.content !== 'string' || Buffer.byteLength(args.content) > MAX_FILE) throw Error('写入内容必须是小于 1 MB 的文本。');
     const file = resolvePath(root, args.path, false);
     if (file === root) throw Error('不能覆盖项目目录。');
     const exists = hasEntry(file);
     if (exists && !fs.statSync(file).isFile()) throw Error('目标不是普通文件。');
     const before = exists ? readText(file) : null;
-    const allowed = await approve(exists ? '覆盖文件' : '创建文件', `文件：${args.path}\n新内容（前 1200 字）：\n${preview(args.content)}`);
+    const allowed = await approve(exists ? '覆盖文件' : '创建文件', `文件：${args.path}\n新内容：\n${args.content}`);
     if (!allowed) return { denied: true, result: '用户取消了文件写入。' };
     if (signal?.aborted) throw Error('已停止。');
     resolvePath(root, args.path, false);
@@ -213,12 +212,12 @@ async function executeTool(root, name, args, approve, signal, options = {}) {
     return { result: `已写入 ${args.path}` };
   }
   if (name === 'run_command') {
-    if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 2000) throw Error('命令不能为空或超过 2000 字。');
+    if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 32768) throw Error('命令不能为空或超过 32768 字；请把长代码写入文件后再运行。');
     const allowed = await approve(options.computer ? '运行本机命令' : '运行命令', `${options.computer ? '此命令可能读取、修改或删除本机文件，请核对后再允许。\n本机工作目录' : '项目目录'}：${root}\n\nPowerShell 命令：\n${args.command}`);
     if (!allowed) return { denied: true, result: '用户取消了命令执行。' };
     if (signal?.aborted) throw Error('已停止。');
     try {
-      const { stdout, stderr } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', args.command], { cwd: root, timeout: 60000, maxBuffer: MAX_OUTPUT, windowsHide: true, signal });
+      const { stdout, stderr } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', args.command], { cwd: root, maxBuffer: MAX_OUTPUT, windowsHide: true, signal });
       return { result: `退出码：0\n输出：\n${stdout}\n错误输出：\n${stderr}`.slice(0, MAX_OUTPUT) };
     } catch (error) {
       if (signal?.aborted) throw Error('已停止。');
@@ -239,12 +238,29 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
     throw Error('对话记录格式不正确。');
   const messages = [
     { role: 'system', content: computer
-      ? `你是本机 Windows Agent，工作对象是 ${project.root}。直接处理用户提出的本机任务，不需要 SSH 或项目文件夹。优先使用 inspect_storage 查看磁盘情况。清理空间时，先调查再行动；clean_user_temp 只处理超过 24 小时的当前用户临时文件，empty_recycle_bin 只清理当前用户回收站。不要删除、移动或修改下载、桌面、文档、图片、视频、浏览器资料或其他个人数据，除非用户针对明确路径和操作确认。其他命令可通过 run_command 执行，但每次都会显示原始命令并由用户决定是否允许。不要使用模糊路径、通配符或递归删除处理个人数据。用户拒绝后立即停止。报告每项实际操作、失败情况和清理前后空间，不得虚构结果。`
-      : `你是编程 Agent。${remote ? `远程 ${project.os === 'windows' ? 'Windows' : 'Linux'} 工作空间：${project.display}` : `本地 Windows 项目目录：${project}`}。可通过工具查看项目、修改文本文件、运行命令；所有文件工具路径必须为项目内相对路径，使用 / 分隔。run_command 使用${remote && project.os === 'linux' ? ' Linux Shell' : ' PowerShell'}。修改文件或运行命令前，客户端会要求用户确认。用户拒绝后停止，不要假装操作完成。先检查相关代码，再做最小修改，验证后清楚报告结果。不得虚构文件内容、命令结果或已完成的操作。` },
+      ? `你是本机 Windows Agent，工作对象是 ${project.root}。直接处理用户提出的本机任务，不需要 SSH 或项目文件夹。开发项目时先用 list_files/read_file 了解目录，再用 write_file/replace_text 逐个文件实现，完成后用 run_command 验证；不要因为任务较大或命令长度限制就只给出建议。文件工具的路径是系统盘根目录下的相对路径。检查磁盘时优先使用 inspect_storage。清理空间时先调查再行动；clean_user_temp 只处理超过 24 小时的当前用户临时文件，empty_recycle_bin 只清理当前用户回收站。不要删除、移动或修改下载、桌面、文档、图片、视频、浏览器资料或其他个人数据，除非用户针对明确路径和操作确认。命令执行和文件写入会显示具体内容并由用户决定是否允许。不要使用模糊路径、通配符或递归删除处理个人数据。用户拒绝后立即停止。报告实际操作和验证结果，不得虚构。`
+      : `你是编程 Agent。${remote ? `远程 ${project.os === 'windows' ? 'Windows' : 'Linux'} 工作空间：${project.display}` : `本地 Windows 项目目录：${project}`}。可通过工具查看项目、修改文本文件、运行命令；所有文件工具路径必须为项目内相对路径，使用 / 分隔。开发较大项目时使用 write_file 分文件完成，不要用单条超长命令生成整个程序。run_command 使用${remote && project.os === 'linux' ? ' Linux Shell' : ' PowerShell'}。修改文件或运行命令前，客户端会要求用户确认。用户拒绝后停止，不要假装操作完成。先检查相关代码，持续实现直到任务完成，验证后清楚报告结果。不得虚构文件内容、命令结果或已完成的操作。` },
     ...history.slice(-24),
   ];
-  for (let turn = 0; turn < 16; turn++) {
+  const originalInstructions = messages[0].content;
+  const completedWork = [];
+  while (true) {
     if (signal?.aborted) throw Error('已停止。');
+    // Keep a compact summary of older tool calls so long tasks retain their progress.
+    while (messages.length > 60) {
+      const firstToolTurn = messages.findIndex((item, index) => index > 1 && item.role === 'assistant' && Array.isArray(item.tool_calls));
+      if (firstToolTurn < 0) break;
+      const end = firstToolTurn + 1 + messages[firstToolTurn].tool_calls.length;
+      if (end >= messages.length) break;
+      const old = messages.splice(firstToolTurn, 1 + messages[firstToolTurn].tool_calls.length);
+      for (const [index, call] of old[0].tool_calls.entries()) {
+        let location = '';
+        try { const args = JSON.parse(call.function.arguments); location = args.path || ''; } catch {}
+        completedWork.push(`${call.function.name}${location ? ' '+location : ''}: ${String(old[index + 1]?.content || '').slice(0, 160)}`);
+      }
+      if (completedWork.length > 60) completedWork.splice(0, completedWork.length - 60);
+      messages[0].content = originalInstructions + '\n已完成的较早操作摘要：\n' + completedWork.join('\n');
+    }
     onStatus('正在询问内网模型…');
     const response = await request(config, '/chat/completions', {
       model: config.model, messages, tools: computer ? computerTools : remote && project.os === 'linux' ? tools.map(item => item.function.name === 'run_command' ? { ...item, function: { ...item.function, description: item.function.description.replace('PowerShell', 'Linux Shell') } } : item) : tools, tool_choice: 'auto', stream: false,
@@ -269,20 +285,29 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
       const name = call?.function?.name;
       if (typeof call?.id !== 'string' || typeof name !== 'string' || typeof call?.function?.arguments !== 'string') throw Error('模型工具调用格式不正确。');
       onStatus(`正在执行 ${name}…`);
-      let result;
+      let result,args;
       try {
-        const args = JSON.parse(call.function.arguments);
+        args = JSON.parse(call.function.arguments);
         result = await (remote ? remoteExecutor(project, name, args, approve, signal) : computer ? executeComputerTool(project, name, args, approve, signal) : executeTool(project, name, args, approve, signal));
       } catch (error) {
         if (signal?.aborted) throw Error('已停止。');
         result = { result: `工具执行失败：${error.message}` };
       }
       onStatus(`${name}：${result.denied ? '用户已取消' : '已完成'}`);
+      const input = name === 'run_command' ? args?.command : name === 'write_file' ? args?.content :
+        name === 'replace_text' ? `原文：\n${args?.old_text || ''}\n\n新文：\n${args?.new_text || ''}` : '';
+      const output = String(result.result || '');
+      onStatus({ kind: 'tool', name,
+        path: typeof args?.path === 'string' ? args.path : '',
+        input: String(input || '').slice(0, 12000), inputTruncated: String(input || '').length > 12000,
+        output: output.slice(0, 12000), outputTruncated: output.length > 12000,
+        root: remote ? '' : computer ? project.root : project,
+        denied: !!result.denied,
+      });
       if (result.denied) return '你取消了这项操作，我已停止继续执行。';
-      messages.push({ role: 'tool', tool_call_id: call.id, content: result.result.slice(0, MAX_OUTPUT) });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: result.result.slice(0, 12000) });
     }
   }
-  throw Error('Agent 已达到 16 轮工具调用上限，请拆分任务继续。');
 }
 
 module.exports = { tools, computerTools, workspace, resolvePath, executeTool, executeComputerTool, runAgent };

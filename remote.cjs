@@ -4,7 +4,7 @@ const path = require('node:path');
 const { Client } = require('ssh2');
 const core = require('./core.cjs');
 
-const MAX_FILE = 128 * 1024;
+const MAX_FILE = 1024 * 1024;
 const MAX_OUTPUT = 32 * 1024;
 
 function validateProfile(input) {
@@ -68,12 +68,12 @@ async function safePath(sftp, root, relative, os, mustExist = true) {
 async function readText(sftp, file) {
   const stat = await call(sftp, 'stat', file);
   if (!stat.isFile()) throw Error('目标不是普通文件。');
-  if (stat.size > MAX_FILE) throw Error('文件超过 128 KB，请缩小读取范围。');
+  if (stat.size > MAX_FILE) throw Error('文件超过 1 MB，请拆分文件或缩小读取范围。');
   const chunks = [];
   let size = 0;
   for await (const part of sftp.createReadStream(file)) {
     size += part.length;
-    if (size > MAX_FILE) throw Error('文件超过 128 KB，请缩小读取范围。');
+    if (size > MAX_FILE) throw Error('文件超过 1 MB，请拆分文件或缩小读取范围。');
     chunks.push(part);
   }
   const bytes = Buffer.concat(chunks);
@@ -125,12 +125,10 @@ async function execRemote(conn, profile, command, signal) {
     const finish = (error, result) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
       signal?.removeEventListener('abort', aborted);
       error ? reject(error) : resolve(result);
     };
     const aborted = () => { stream?.close(); finish(Error('已停止。')); };
-    const timer = setTimeout(() => { stream?.close(); finish(Error('远程命令超过 60 秒。')); }, 60000);
     signal?.addEventListener('abort', aborted, { once: true });
     conn.exec(remoteCommand(profile, command), (error, channel) => {
       if (error) return finish(error);
@@ -223,9 +221,9 @@ async function executeTool(session, name, args, approve, signal) {
       if (before.split(args.old_text).length !== 2) throw Error('旧文本必须在文件中恰好出现一次。');
       after = before.replace(args.old_text, args.new_text);
     } else after = args.content;
-    if (typeof after !== 'string' || Buffer.byteLength(after) > MAX_FILE) throw Error('写入内容必须是小于 128 KB 的文本。');
+    if (typeof after !== 'string' || Buffer.byteLength(after) > MAX_FILE) throw Error('写入内容必须小于 1 MB。');
     const title = name === 'replace_text' ? '修改远程文件' : stat ? '覆盖远程文件' : '创建远程文件';
-    const allowed = await approve(title, `远程主机：${profile.username}@${profile.host}\n项目：${root}\n文件：${args.path}\n\n${name === 'replace_text' ? `原文：\n${String(args.old_text).slice(0, 1200)}\n\n替换为：\n${String(args.new_text).slice(0, 1200)}` : `新内容（前 1200 字）：\n${after.slice(0, 1200)}`}`);
+    const allowed = await approve(title, `远程主机：${profile.username}@${profile.host}\n项目：${root}\n文件：${args.path}\n\n${name === 'replace_text' ? `原文：\n${args.old_text}\n\n替换为：\n${args.new_text}` : `新内容：\n${after}`}`);
     if (!allowed) return { denied: true, result: '用户取消了远程文件修改。' };
     if (signal?.aborted) throw Error('已停止。');
     await safePath(sftp, root, args.path, os, false);
@@ -239,7 +237,7 @@ async function executeTool(session, name, args, approve, signal) {
     return { result: `已写入远程文件 ${args.path}` };
   }
   if (name === 'run_command') {
-    if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 2000) throw Error('命令不能为空或超过 2000 字。');
+    if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 32768) throw Error('命令不能为空或超过 32768 字；请把长代码写入文件后再运行。');
     const allowed = await approve('运行远程命令', `远程主机：${profile.username}@${profile.host}\n项目目录：${root}\n\n${os === 'windows' ? 'PowerShell' : 'Shell'} 命令：\n${args.command}\n\n命令将使用远程账号权限运行。`);
     if (!allowed) return { denied: true, result: '用户取消了远程命令。' };
     return { result: await execRemote(conn, profile, args.command, signal) };

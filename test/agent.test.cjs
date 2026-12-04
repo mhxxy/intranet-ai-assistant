@@ -85,5 +85,34 @@ test('computer mode inspects storage and only cleans confirmed old user temp fil
   assert.equal(fs.existsSync(oldFile), false);
   assert.equal(fs.existsSync(recentFile), true);
   assert.equal((await executeComputerTool({ ...computer, root: path.parse(root).root }, 'empty_recycle_bin', {}, () => false)).denied, true);
-  await assert.rejects(executeComputerTool(computer, 'write_file', { path: 'other.txt', content: 'no' }, () => true), /不支持/);
+  const deniedWrite = await executeComputerTool(computer, 'write_file', { path: 'other.txt', content: 'first' }, () => false);
+  assert.equal(deniedWrite.denied, true);
+  assert.equal(fs.existsSync(path.join(root, 'other.txt')), false);
+  await executeComputerTool(computer, 'write_file', { path: 'other.txt', content: 'created' }, () => true);
+  assert.equal(fs.readFileSync(path.join(root, 'other.txt'), 'utf8'), 'created');
+  const longCommand = `Write-Output '${'x'.repeat(2400)}'`;
+  const longResult = await executeComputerTool(computer, 'run_command', { command: longCommand }, () => true);
+  assert.match(longResult.result, /退出码：0/);
+});
+
+test('agent continues past the former 16 tool rounds and keeps a compact progress summary', async t => {
+  const root = project(t);
+  let calls = 0;
+  const details = [];
+  const request = async (_config, _route, payload) => {
+    calls++;
+    if (calls > 40) {
+      assert.match(payload.messages[0].content, /已完成的较早操作摘要/);
+      return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: '全部完成。' } }] })]);
+    }
+    return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [
+      { id: 'call' + calls, type: 'function', function: { name: 'list_files', arguments: '{"path":""}' } }
+    ] } }] })]);
+  };
+  const result = await runAgent({ model: 'local-model' }, [{ role: 'user', content: '持续检查' }], root,
+    status => { if (status?.kind === 'tool') details.push(status); }, () => true, new AbortController().signal, request);
+  assert.equal(result, '全部完成。');
+  assert.equal(calls, 41);
+  assert.equal(details.length, 40);
+  assert.equal(details[0].name, 'list_files');
 });
