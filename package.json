@@ -1,1 +1,1 @@
-{"name":"intranet-assistant","productName":"NextChat","version":"1.0.0","main":"main.cjs","description":"离线运行的内网模型桌面客户端","license":"MIT","dependencies":{"ssh2":"1.17.0"}}
+{"name":"intranet-assistant","productName":"NextChat","version":"1.0.1","main":"main.cjs","description":"离线运行的内网模型桌面客户端","license":"MIT","dependencies":{"ssh2":"1.17.0"}}

@@ -16,7 +16,7 @@ class Launcher {
   Application.Run(form);
  }
  static void Prepare(){
-  string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"IntranetAssistant"),target=Path.Combine(root,"app-1.0.0-nextchat");
+  string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"IntranetAssistant"),target=Path.Combine(root,"app-1.0.1-release");
   using(var mutex=new Mutex(false,"Local\\IntranetAssistantExtractV2")) {
    bool acquired=false;try {try {acquired=mutex.WaitOne(180000);}catch(AbandonedMutexException){acquired=true;}if(!acquired)throw new Exception("另一个启动程序正在准备，请稍后重试。");
     if(!File.Exists(Path.Combine(target,"ready"))) {
@@ -24,7 +24,7 @@ class Launcher {
      using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
       foreach(var entry in zip.Entries){string output=Path.GetFullPath(Path.Combine(staging,entry.FullName));if(!output.StartsWith(staging+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new Exception("安装包路径无效。");if(entry.Name.Length==0){Directory.CreateDirectory(output);continue;}Directory.CreateDirectory(Path.GetDirectoryName(output));using(var input=entry.Open())using(var file=File.Create(output)){input.CopyTo(file);}}
      }
-     File.WriteAllText(Path.Combine(staging,"ready"),"1.0.0-nextchat");
+     File.WriteAllText(Path.Combine(staging,"ready"),"1.0.1-release");
      if(Directory.Exists(target))throw new Exception("发现未完成的安装目录，请联系管理员处理："+target);
      Directory.Move(staging,target);
     }

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { executeTool, resolvePath, runAgent } = require('../agent.cjs');
+const { executeTool, executeComputerTool, resolvePath, runAgent } = require('../agent.cjs');
 
 function project(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nextchat-agent-test-'));
@@ -62,4 +62,28 @@ test('agent loops through a tool call and returns the model answer', async t => 
   assert.equal(result, '文件内容是 hello from project。');
   assert.equal(calls, 2);
   assert.ok(statuses.some(text => text.includes('read_file')));
+});
+
+test('computer mode inspects storage and only cleans confirmed old user temp files', async t => {
+  const root = project(t);
+  const tempDir = path.join(root, 'Temp');
+  fs.mkdirSync(tempDir);
+  const oldFile = path.join(tempDir, 'old.tmp');
+  const recentFile = path.join(tempDir, 'recent.tmp');
+  fs.writeFileSync(oldFile, 'old temporary data');
+  fs.writeFileSync(recentFile, 'recent temporary data');
+  const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  fs.utimesSync(oldFile, twoDaysAgo, twoDaysAgo);
+  const computer = { kind: 'computer', root, tempDir };
+  const inspection = await executeComputerTool(computer, 'inspect_storage', {}, () => { throw Error('inspection must not ask for approval'); });
+  assert.match(inspection.result, /1 个/);
+  const denied = await executeComputerTool(computer, 'clean_user_temp', {}, () => false);
+  assert.equal(denied.denied, true);
+  assert.equal(fs.existsSync(oldFile), true);
+  const cleaned = await executeComputerTool(computer, 'clean_user_temp', {}, () => true);
+  assert.match(cleaned.result, /已删除 1 个/);
+  assert.equal(fs.existsSync(oldFile), false);
+  assert.equal(fs.existsSync(recentFile), true);
+  assert.equal((await executeComputerTool({ ...computer, root: path.parse(root).root }, 'empty_recycle_bin', {}, () => false)).denied, true);
+  await assert.rejects(executeComputerTool(computer, 'write_file', { path: 'other.txt', content: 'no' }, () => true), /不支持/);
 });

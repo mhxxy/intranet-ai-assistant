@@ -16,7 +16,7 @@
 
 ```powershell
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:app.ico /out:'NextChat-Offline-v1.0.exe' /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:payload.zip,payload Launcher.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:app.ico /out:'NextChat-Offline-v1.0.1.exe' /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:payload.zip,payload Launcher.cs
 ```
 
 修改发行内容时必须同时更新 `package.json` 版本及 `Launcher.cs` 中的目标解压目录和 `ready` 版本标记，否则旧版已解压目录会被继续使用。构建后检查 EXE 的 `payload` 资源大小、SHA-256，并在干净的 Windows 用户环境试运行。切勿把真实 Key 或用户数据打包进 `runtime/`。
