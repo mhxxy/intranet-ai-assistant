@@ -97,22 +97,84 @@ test('computer mode inspects storage and only cleans confirmed old user temp fil
 
 test('agent continues past the former 16 tool rounds and keeps a compact progress summary', async t => {
   const root = project(t);
+  const systemPrompt = 'Bot：你是项目审查助手。\nSkill：报告中注明证据来源。';
   let calls = 0;
   const details = [];
   const request = async (_config, _route, payload) => {
     calls++;
     if (calls > 40) {
       assert.match(payload.messages[0].content, /已完成的较早操作摘要/);
+      assert.ok(payload.messages[0].content.includes(systemPrompt), 'Bot/Skill instructions survive transcript compaction');
       return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: '全部完成。' } }] })]);
     }
     return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [
       { id: 'call' + calls, type: 'function', function: { name: 'list_files', arguments: '{"path":""}' } }
     ] } }] })]);
   };
-  const result = await runAgent({ model: 'local-model' }, [{ role: 'user', content: '持续检查' }], root,
+  const result = await runAgent({ model: 'local-model', systemPrompt }, [{ role: 'user', content: '持续检查' }], root,
     status => { if (status?.kind === 'tool') details.push(status); }, () => true, new AbortController().signal, request);
   assert.equal(result, '全部完成。');
   assert.equal(calls, 41);
   assert.equal(details.length, 40);
   assert.equal(details[0].name, 'list_files');
+});
+
+test('disabled file tools are omitted and model-requested writes never reach approval or execution', async t => {
+  const root = project(t);
+  const fileTools = ['list_files', 'read_file', 'write_file', 'replace_text'];
+  const systemPrompt = 'Bot：你是数据库项目助手。\nSkill：先列出验证步骤，再总结结果。';
+  for (const kind of ['local', 'computer', 'remote']) {
+    await t.test(kind, async () => {
+      const file = `${kind}-must-not-exist.txt`;
+      const target = kind === 'local' ? root : kind === 'computer' ? { kind, root, tempDir: root } : { kind, display: 'tester@machine:/project', os: 'linux' };
+      let requests = 0, approvals = 0, remoteExecutions = 0;
+      const request = async (_config, route, payload) => {
+        assert.equal(route, '/chat/completions');
+        assert.equal(payload.messages[0].role, 'system');
+        assert.ok(payload.messages[0].content.includes(systemPrompt), 'combined Bot/Skill instructions belong in the system message');
+        assert.equal(payload.messages[1].content, '创建文件并完成说明', 'instructions do not replace the user request');
+        const advertised = payload.tools.map(tool => tool.function.name);
+        for (const name of fileTools) assert.equal(advertised.includes(name), false, name + ' must not be advertised');
+        assert.ok(advertised.includes('run_command'), 'unrelated enabled tools remain available');
+        requests++;
+        if (requests === 1) return Readable.from([JSON.stringify({ choices: [{ message: {
+          role: 'assistant', content: null, tool_calls: [{ id: 'disabled-write', type: 'function', function: {
+            name: 'write_file', arguments: JSON.stringify({ path: file, content: 'must never be written' }),
+          } }],
+        } }] })]);
+        assert.equal(requests, 2, 'Agent should recover after the blocked call');
+        const result = payload.messages.at(-1);
+        assert.equal(result.role, 'tool');
+        assert.equal(result.tool_call_id, 'disabled-write');
+        assert.match(result.content, /工具执行失败.*停用/);
+        return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: '文件工具已关闭，未修改文件。' } }] })]);
+      };
+      const result = await runAgent({ model: 'local-model', systemPrompt, disabledTools: fileTools },
+        [{ role: 'user', content: '创建文件并完成说明' }], target, () => {},
+        () => { approvals++; return true; }, new AbortController().signal, request,
+        async () => { remoteExecutions++; return { result: 'unexpected remote write' }; });
+      assert.equal(result, '文件工具已关闭，未修改文件。');
+      assert.equal(requests, 2);
+      assert.equal(approvals, 0, 'disabled tools must not request permission');
+      assert.equal(remoteExecutions, 0, 'disabled calls must not be delegated to SSH');
+      assert.equal(fs.existsSync(path.join(root, file)), false, 'disabled writes must not create a file');
+    });
+  }
+});
+
+test('turning off every plugin sends a plain model request without an empty tool schema', async t => {
+  const root = project(t);
+  let requests = 0;
+  const result = await runAgent({ model: 'local-model', disabledTools: [
+    'list_files', 'read_file', 'write_file', 'replace_text', 'run_command', 'inspect_storage', 'clean_user_temp', 'empty_recycle_bin',
+  ] }, [{ role: 'user', content: '解释排查思路' }], { kind: 'computer', root, tempDir: root }, () => {},
+  () => { assert.fail('no approval should be requested'); }, new AbortController().signal,
+  async (_config, _route, payload) => {
+    requests++;
+    assert.equal(Object.hasOwn(payload, 'tools'), false);
+    assert.equal(Object.hasOwn(payload, 'tool_choice'), false);
+    return Readable.from([JSON.stringify({ choices: [{ message: { role: 'assistant', content: '可以先查看报错信息。' } }] })]);
+  });
+  assert.equal(requests, 1);
+  assert.equal(result, '可以先查看报错信息。');
 });

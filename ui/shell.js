@@ -2,8 +2,8 @@
 const shellMenus = {
   menuFile: [
     ['新聊天', 'Ctrl+N', () => document.getElementById('newChat').click()],
-    ['导出当前聊天', '', () => document.getElementById('exportButton').click()],
-    ['模型连接设置', '', () => document.getElementById('settingsButton').click()],
+    ['工作对象', '', () => document.getElementById('workspaceButton').click()],
+    ['工具中心', '', () => window.toolsCenter.open()],
     ['退出', '', () => document.getElementById('closeWindow').click()],
   ],
   menuEdit: [
@@ -47,6 +47,7 @@ document.getElementById('railChats').addEventListener('click',()=>{
   document.body.classList.remove('collapsed');
   document.getElementById('history').scrollIntoView({block:'nearest'});
 });
-document.getElementById('railImage').addEventListener('click',()=>document.getElementById('modelButton').click());
-document.getElementById('railMore').addEventListener('click',()=>document.getElementById('menuFile').click());
+document.getElementById('railImage').title='Bot 机器人';document.getElementById('railImage').onclick=()=>window.toolsCenter.open('bots');
+document.getElementById('railMore').title='工具中心 · Skills 与本地插件';document.getElementById('railMore').onclick=()=>window.toolsCenter.open('skills');
+document.getElementById('railHistory').title='定时任务';document.getElementById('railHistory').onclick=()=>window.toolsCenter.open('schedules');
 document.getElementById('railExport').addEventListener('click',()=>document.getElementById('exportButton').click());

@@ -234,7 +234,7 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
   if (remote && (!remoteExecutor || !project.display || !['linux', 'windows'].includes(project.os))) throw Error('远程工作空间未连接。');
   if (computer) workspace(project.root);
   if (!Array.isArray(history) || !history.length || history.length > 40 ||
-      history.some(m => !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string'))
+      history.some(m => !['user', 'assistant'].includes(m.role) || (typeof m.content !== 'string' && !Array.isArray(m.content))))
     throw Error('对话记录格式不正确。');
   const messages = [
     { role: 'system', content: computer
@@ -242,7 +242,10 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
       : `你是编程 Agent。${remote ? `远程 ${project.os === 'windows' ? 'Windows' : 'Linux'} 工作空间：${project.display}` : `本地 Windows 项目目录：${project}`}。可通过工具查看项目、修改文本文件、运行命令；所有文件工具路径必须为项目内相对路径，使用 / 分隔。开发较大项目时使用 write_file 分文件完成，不要用单条超长命令生成整个程序。run_command 使用${remote && project.os === 'linux' ? ' Linux Shell' : ' PowerShell'}。修改文件或运行命令前，客户端会要求用户确认。用户拒绝后停止，不要假装操作完成。先检查相关代码，持续实现直到任务完成，验证后清楚报告结果。不得虚构文件内容、命令结果或已完成的操作。` },
     ...history.slice(-24),
   ];
+  if(config.systemPrompt)messages[0].content+='\n\n用户配置的 Bot / Skill 指令：\n'+config.systemPrompt;
   const originalInstructions = messages[0].content;
+  const disabledTools=new Set(config.disabledTools||[]);
+  const enabledTools=(computer?computerTools:tools).filter(item=>!disabledTools.has(item.function.name)).map(item=>remote&&project.os==='linux'&&item.function.name==='run_command'?{...item,function:{...item.function,description:item.function.description.replace('PowerShell','Linux Shell')}}:item);
   const completedWork = [];
   while (true) {
     if (signal?.aborted) throw Error('已停止。');
@@ -263,7 +266,7 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
     }
     onStatus('正在询问内网模型…');
     const response = await request(config, '/chat/completions', {
-      model: config.model, messages, tools: computer ? computerTools : remote && project.os === 'linux' ? tools.map(item => item.function.name === 'run_command' ? { ...item, function: { ...item.function, description: item.function.description.replace('PowerShell', 'Linux Shell') } } : item) : tools, tool_choice: 'auto', stream: false,
+      model: config.model, messages, ...(enabledTools.length?{tools:enabledTools,tool_choice:'auto'}:{}), stream: false,
     }, signal);
     let raw = '';
     for await (const chunk of response) {
@@ -288,12 +291,13 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
       let result,args;
       try {
         args = JSON.parse(call.function.arguments);
+        if(disabledTools.has(name))throw Error('此工具已在本地插件中停用。');
         result = await (remote ? remoteExecutor(project, name, args, approve, signal) : computer ? executeComputerTool(project, name, args, approve, signal) : executeTool(project, name, args, approve, signal));
       } catch (error) {
         if (signal?.aborted) throw Error('已停止。');
-        result = { result: `工具执行失败：${error.message}` };
+        result = { result: `工具执行失败：${error.message}`, error:true };
       }
-      onStatus(`${name}：${result.denied ? '用户已取消' : '已完成'}`);
+      onStatus(`${name}：${result.denied ? '用户已取消' : result.error ? '未完成' : '已完成'}`);
       const input = name === 'run_command' ? args?.command : name === 'write_file' ? args?.content :
         name === 'replace_text' ? `原文：\n${args?.old_text || ''}\n\n新文：\n${args?.new_text || ''}` : '';
       const output = String(result.result || '');
@@ -302,7 +306,7 @@ async function runAgent(config, history, root, onStatus, approve, signal, reques
         input: String(input || '').slice(0, 12000), inputTruncated: String(input || '').length > 12000,
         output: output.slice(0, 12000), outputTruncated: output.length > 12000,
         root: remote ? '' : computer ? project.root : project,
-        denied: !!result.denied,
+        denied: !!result.denied, error: !!result.error,
       });
       if (result.denied) return '你取消了这项操作，我已停止继续执行。';
       messages.push({ role: 'tool', tool_call_id: call.id, content: result.result.slice(0, 12000) });

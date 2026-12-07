@@ -1,0 +1,8 @@
+'use strict';
+const fs=require('fs'),path=require('path'),crypto=require('crypto');const {pathToFileURL,fileURLToPath}=require('url');
+function create({root,nativeImage}){
+ function save(data){if(typeof data!=='string'||data.length>16000000||!/^data:image\/(png|jpeg|webp);base64,/.test(data))throw Error('请粘贴不超过 12 MB 的 PNG、JPEG 或 WebP 图片');let img=nativeImage.createFromDataURL(data);if(img.isEmpty())throw Error('剪贴板图片无法读取');const size=img.getSize();if(size.width*size.height>40000000)throw Error('图片尺寸过大');if(Math.max(size.width,size.height)>2400)img=img.resize(size.width>size.height?{width:2400}:{height:2400});const content=img.toPNG();if(content.length>8000000)throw Error('图片过大，请缩小后重试');fs.mkdirSync(root,{recursive:true});const file=path.join(root,crypto.randomUUID()+'.png');fs.writeFileSync(file,content);return pathToFileURL(file).href;}
+ function messages(values){return values.map(m=>{if(!m.images?.length)return {role:m.role,content:m.content};if(m.role!=='user'||!Array.isArray(m.images)||m.images.length>4)throw Error('每次最多添加 4 张图片');const images=m.images.map(src=>{const file=fileURLToPath(src);if(path.dirname(path.resolve(file)).toLowerCase()!==path.resolve(root).toLowerCase()||!/^[-a-f0-9]+\.png$/i.test(path.basename(file))||fs.lstatSync(file).isSymbolicLink())throw Error('图片附件路径无效');if(fs.statSync(file).size>8000000)throw Error('图片附件过大');return {type:'image_url',image_url:{url:'data:image/png;base64,'+fs.readFileSync(file).toString('base64')}};});return {role:m.role,content:[{type:'text',text:m.content},...images]};});}
+ return {save,messages};
+}
+module.exports={create};

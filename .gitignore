@@ -11,3 +11,10 @@ connection.json
 .env
 .env.*
 *.user
+
+# Local user data
+feishu.encrypted
+local-tools.json
+windows-reminders/
+input-images/
+generated-images/

@@ -1,0 +1,41 @@
+#agentApproval.approval-window {
+  inset:auto; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:min(720px,calc(100vw - 24px)); height:min(560px,calc(100vh - 60px));
+  max-width:none; max-height:none; box-sizing:border-box; overflow:hidden;
+  -webkit-app-region:no-drag;
+}
+#agentApproval.approval-window[open] { display:flex; flex-direction:column; }
+#agentApproval.approval-window .approval-heading {
+  flex:0 0 auto; align-items:flex-start; padding:17px 18px 12px;
+  cursor:grab; user-select:none; touch-action:none; outline-offset:-3px;
+}
+#agentApproval.approval-window .approval-heading>div:first-child { min-width:0; }
+#agentApproval.approval-window .approval-heading h2 { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#agentApproval.approval-window .approval-heading-actions { flex:0 0 auto; }
+.approval-move-hint { display:block; margin-top:5px; color:var(--muted); font-size:10px; font-weight:400; }
+#approvalCenter { width:28px; height:28px; border-radius:7px; color:var(--muted); font-size:21px; }
+#approvalCenter:hover { color:var(--text); background:var(--hover); }
+#agentApproval.approval-window #agentApprovalDescription { flex:0 1 auto; min-height:0; max-height:85px; padding:0 18px 12px; }
+#agentApproval.approval-window .approval-review { flex:1 1 0; min-height:0; max-height:none; }
+#agentApproval.approval-window .approval-code-heading { flex:0 0 auto; min-height:39px; box-sizing:border-box; }
+#agentApproval.approval-window #agentApprovalLabel { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.approval-code-actions { display:flex; flex:0 0 auto; align-items:center; gap:5px; }
+#approvalWrap { padding:4px 7px; border-radius:5px; color:var(--muted); font-size:11px; white-space:nowrap; }
+#approvalWrap:hover { background:var(--hover); color:var(--text); }
+#approvalWrap[aria-pressed="true"] { background:var(--hover); color:var(--text); box-shadow:inset 0 0 0 1px var(--line); }
+#agentApproval.approval-window #agentApprovalCode { flex:1 1 0; min-height:0; max-height:none; overscroll-behavior:contain; }
+#agentApproval.approval-window.approval-wrap #agentApprovalCode { white-space:pre-wrap; overflow-wrap:anywhere; }
+#agentApproval.approval-window .approval-actions { flex:0 0 auto; padding-right:32px; }
+#approvalResizeHandle {
+  position:absolute; right:2px; bottom:2px; display:flex; align-items:center; justify-content:center;
+  width:26px; height:26px; padding:0; border:0; border-radius:6px;
+  background:transparent; color:var(--muted); font-family:Consolas,monospace; font-size:20px;
+  cursor:nwse-resize; user-select:none; touch-action:none;
+}
+#approvalResizeHandle:hover { color:var(--text); background:var(--hover); }
+#agentApproval.approval-moving,#agentApproval.approval-moving .approval-heading { cursor:grabbing; }
+#agentApproval.approval-moving *,#agentApproval.approval-resizing * { user-select:none!important; }
+#agentApproval.approval-resizing { cursor:nwse-resize; }
+#agentApproval.approval-window :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#agentApproval.approval-window .approval-heading:focus-visible { outline-offset:-3px; }
+#approvalResizeHandle:focus-visible { outline-offset:-3px!important; }

@@ -5,7 +5,8 @@ async function exportErrorLog(){try{const saved=await api.exportDiagnostics();$(
 $('exportDiagnostics').onclick=exportErrorLog;$('toastExport').onclick=exportErrorLog;
 let chats=[],active=null,busy=false,config={},raf=false,mode='chat',agentWorkspace='',workspaceInfo=null;
 const runsByChat=new Map(),runsById=new Map();
-let approvalRequest=null;
+let approvalRequest=null,workspaceActionPending=false;
+let draftContext={},toolsCatalog={skills:[],bots:[],results:[]};
 try{const data=JSON.parse(localStorage.getItem(store)||'[]');if(Array.isArray(data))chats=data.filter(c=>typeof c.id==='string'&&Array.isArray(c.messages)&&c.messages.every(m=>['user','assistant'].includes(m.role)&&typeof m.content==='string'));}catch{}
 active=chats.find(c=>(c.mode||'chat')==='chat')?.id;document.body.classList.toggle('dark',localStorage.getItem('nextchat-shell-theme')!=='light');
 const uid=()=>crypto.randomUUID(),escape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,7 +22,7 @@ function renderHistory(){
     const row=document.createElement('div');
     row.className='history-item'+(c.id===active?' active':'')+(c.pinned?' pinned':'')+(runsByChat.has(c.id)?' running':'');
     const title=document.createElement('button');
-    title.className='history-title';
+    title.className='history-title';title.dataset.chatId=c.id;
     title.textContent=c.title||'新聊天';
     title.title=title.textContent;
     title.onclick=()=>{active=c.id;c.unread=false;refreshActivity();render();requestAnimationFrame(scroll);$('input').focus();};
@@ -42,12 +43,14 @@ function renderHistory(){
     del.textContent='×';
     del.title='删除聊天';
     del.disabled=runsByChat.has(c.id);
-    del.onclick=async()=>{if(await api.confirm('删除这条聊天？删除后无法恢复。')){chats=chats.filter(x=>x.id!==c.id);if(active===c.id){active=chats.find(x=>(x.mode||'chat')===mode)?.id;refreshActivity();}persist();render();}};
+    del.onclick=async()=>{if(await confirmAction({title:'删除这段对话？',message:`“${c.title||'新聊天'}”及其中的消息将从本机删除，删除后无法恢复。`,confirmLabel:'删除对话',danger:true})){if(runsByChat.has(c.id)){showError('这段对话有任务正在运行，请先停止任务。');return;}chats=chats.filter(x=>x.id!==c.id);if(active===c.id){active=chats.find(x=>(x.mode||'chat')===mode)?.id;refreshActivity();}persist();render();}};
     row.append(title,pin,preview,meta,del);
     $('history').append(row);
   }
+  window.recentChatPreview?.update(chats);
   if(!visible.length){const p=document.createElement('p');p.className='empty';p.textContent=chats.length?'没有找到匹配的对话。':'聊点什么吧，历史会保存在这里。';$('history').append(p);}
 }function render(){
+  const previousScroll=$('conversation').scrollTop;
   renderHistory();
   const c=chats.find(item=>item.id===active);
   $('welcome').hidden=!!c?.messages.length;
@@ -56,12 +59,13 @@ function renderHistory(){
   $('messages').replaceChildren();
   for(const [index,m] of (c?.messages||[]).entries()){
     const node=document.createElement('article');
-    node.className='message '+m.role;
+    node.className='message '+m.role;node.dataset.messageIndex=String(index);
     const content=document.createElement('div');
     content.className='content';
     if(m.role==='user'){
       content.textContent=m.content;
       node.append(content);
+      for(const src of m.images||[]){const img=document.createElement('img');img.src=src;img.className='input-image';img.alt='已发送的图片';node.append(img);}
       if(!busy){
         const actions=document.createElement('div');
         actions.className='message-actions user-actions';
@@ -121,6 +125,9 @@ function renderHistory(){
     }
     $('messages').append(node);
   }
+  $('conversation').scrollTop=previousScroll;
+  renderChatContext();
+  window.conversationNavigation?.render({chatId:c?.id,title:c?.title,messages:c?.messages||[],running:busy});
 }
 function rerunConversation(c){
   if(c.mode==='agent')return runCodeAgent(c);
@@ -129,7 +136,7 @@ function rerunConversation(c){
 }
 async function regenerate(c){
   if(busy||active!==c.id)return;
-  if(c.mode==='agent'&&!await api.confirm('重新生成 Agent 回答可能再次执行工具操作。继续？'))return;
+  if(c.mode==='agent'&&!await confirmAction({title:'重新生成回答？',message:'Agent 可能再次执行工具操作。具体操作仍会请求确认。',confirmLabel:'重新生成'}))return;
   c.messages.pop();persist();render();
   rerunConversation(c);
 }
@@ -149,7 +156,7 @@ function editMessage(c,index,node){
     event.preventDefault();if(busy||active!==c.id)return;
     const text=textarea.value.trim();if(!text){textarea.focus();return;}
     const laterTurns=c.messages.slice(index+1).filter(item=>item.role==='user').length;
-    if(laterTurns&&!await api.confirm(`修改这条提问后，后续 ${laterTurns} 条追问及其回答将从当前对话移除。继续？`))return;
+    if(laterTurns&&!await confirmAction({title:'修改这条提问？',message:`后续 ${laterTurns} 条追问及其回答将从当前对话移除。`,confirmLabel:'修改并重新提问'}))return;
     c.messages=c.messages.slice(0,index+1);
     c.messages[index].content=text;
     if(c.messages.findIndex(item=>item.role==='user')===index)c.title=text.slice(0,26);
@@ -163,7 +170,7 @@ function refreshActivity(){
   busy=!!current;
   $('send').hidden=busy;$('stop').hidden=!busy;
   $('clearHistory').disabled=runsByChat.size>0;
-  $('chooseWorkspace').disabled=hasAgentWork();$('workspaceButton').disabled=hasAgentWork();
+  renderWorkspaceActivity();
   $('notice').textContent=current?.status||'';
   renderHistory();
 }
@@ -173,6 +180,7 @@ function registerRun(c,type,answer){
   if(answer)c.messages.push(answer);
   refreshActivity();render();scroll();return run;
 }
+function nearConversationEnd(){const el=$('conversation');return el.scrollHeight-el.scrollTop-el.clientHeight<180;}
 function scroll(){$('conversation').scrollTop=$('conversation').scrollHeight;}
 function update(){if(raf)return;raf=true;requestAnimationFrame(()=>{raf=false;const near=$('conversation').scrollHeight-$('conversation').scrollTop-$('conversation').clientHeight<180;render();if(near)scroll();});}
 function finishRun(run,error,text){
@@ -185,35 +193,37 @@ function finishRun(run,error,text){
   }
   runsById.delete(run.id);runsByChat.delete(run.chatId);
   if(active!==run.chatId&&c)c.unread=true;
-  persist();refreshActivity();if(active===run.chatId){if(error&&error!=='已停止。')showError(error);render();scroll();}
+  const follow=nearConversationEnd();persist();refreshActivity();if(active===run.chatId){if(error&&error!=='已停止。')showError(error);render();if(follow)scroll();}
+  if(c&&!run.cancelled&&error!=='已停止。')showActivity({id:'done-'+run.id,kind:error?'error':'done',title:error?'任务未完成':run.type==='agent'?'Agent 任务已结束':run.type==='image'?'图片已生成':'回答已完成',body:c.title||'新聊天',chatId:c.id});
 }
 api.onChat(e=>{
   const run=runsById.get(e.id);if(!run||run.type!=='chat')return;
   if(e.type==='token'){run.answer.content+=e.text;if(active===run.chatId)update();}
-  else finishRun(run,e.type==='error'?e.error:null);
+  else {if(e.stopped)run.cancelled=true;finishRun(run,e.type==='error'?e.error:null);}
 });
 async function run(c){
   const answer={role:'assistant',content:''};
-  const messages=c.messages.filter(m=>m.content&&!m.kind).map(m=>({role:m.role,content:m.content}));
+  const messages=c.messages.filter(m=>m.content&&!m.kind).map(m=>({role:m.role,content:m.content,images:m.images}));
   const task=registerRun(c,'chat',answer);
-  try{await api.start({id:task.id,messages});}catch(e){finishRun(task,e.message);}
+  try{await api.start({id:task.id,messages,botId:c.botId,skillIds:c.skillIds});}catch(e){finishRun(task,e.message);}
 }
 async function runCodeAgent(c){
   const answer={role:'assistant',kind:'agent',content:'',steps:[]};
-  const messages=c.messages.filter(m=>m.content&&['user','assistant'].includes(m.role)).map(m=>({role:m.role,content:m.content}));
+  const messages=c.messages.filter(m=>m.content&&['user','assistant'].includes(m.role)).map(m=>({role:m.role,content:m.content,images:m.images}));
   const task=registerRun(c,'agent',answer);
-  try{await api.startAgent({id:task.id,messages});}catch(e){finishRun(task,e.message);}
+  try{await api.startAgent({id:task.id,messages,botId:c.botId,skillIds:c.skillIds});}catch(e){finishRun(task,e.message);}
 }
 api.onAgent(e=>{
   const run=runsById.get(e.id);if(!run||run.type!=='agent')return;
   if(e.type==='status'){
     run.status=e.text;
     if(active===run.chatId)$('notice').textContent=e.text;
+    renderWorkspaceActivity();
   }else if(e.type==='tool'){
     run.answer.steps.push(e.detail);if(run.answer.steps.length>80)run.answer.steps.shift();
-    if(active===run.chatId){render();scroll();}
+    if(active===run.chatId){const follow=nearConversationEnd();render();if(follow)scroll();}
   }else{
-    if(approvalRequest?.taskId===e.id){approvalRequest=null;if($('agentApproval').open)$('agentApproval').close();}
+    if(approvalRequest?.taskId===e.id){clearActivity('approval-'+approvalRequest.id);approvalRequest=null;if($('agentApproval').open)$('agentApproval').close();}
     finishRun(run,e.type==='error'?e.error:null,e.text);
   }
 });
@@ -241,13 +251,20 @@ api.onAgentApproval(request=>{
   $('agentApprovalLabel').textContent=marker?marker[0].trim().replace('：',''):'操作范围与内容';
   showCode($('agentApprovalCode'),marker?detail.slice(marker.index+marker[0].length):detail);
   if(!$('agentApproval').open)$('agentApproval').show();
-  $('approvalDeny').focus();
+  if(!$('workspaces').open)$('approvalDeny').focus();
+  renderWorkspaceActivity();
+  const task=runsById.get(request.taskId);
+  showActivity({id:'approval-'+request.id,kind:'approval',title:'需要你确认操作',body:request.title.slice(0,240),approvalId:request.id,...(task?{chatId:task.chatId}:{})});
 });
 async function respondApproval(allow){
   const request=approvalRequest;if(!request)return;
+  clearActivity('approval-'+request.id);
   approvalRequest=null;if($('agentApproval').open)$('agentApproval').close();
+  renderWorkspaceActivity();
   try{await api.respondAgentApproval({id:request.id,allow});}catch(e){showError(e.message);}
 }
+$('approvalMinimize').onclick=()=>$('agentApproval').close();
+$('pendingApprovalButton').onclick=revealApproval;
 $('approvalDeny').onclick=()=>respondApproval(false);
 $('approvalClose').onclick=()=>respondApproval(false);
 $('approvalAllow').onclick=()=>respondApproval(true);
@@ -265,16 +282,18 @@ async function runImage(c,prompt){
   }catch(e){finishRun(task,e.message);}
 }
 $('composer').onsubmit=async e=>{
-  e.preventDefault();if(busy)return;const text=$('input').value.trim();if(!text)return;
+  e.preventDefault();if(busy)return;const text=$('input').value.trim()||(window.imageComposer?.hasImages()?'请分析这张图片。':'');if(!text)return;
+  if(window.imageComposer?.loading()){showError('图片正在读取，请稍候。');return;}
+  if(window.imageComposer?.hasImages()&&isImageModel(config.model)){showError('请选择支持看图的对话模型；图片生成模型暂不支持此附件。');return;}
   if(runsById.size>=4){showError('同时最多运行 4 个任务，请等待其中一个完成。');return;}
   if(!config.model){await openSettings();return;}
   if(mode==='agent'&&isImageModel(config.model)){showError('Codex 需要文字模型，请在设置中切换模型。');return;}
-  let c=chats.find(c=>c.id===active);if(!c){c={id:uid(),mode,title:text.slice(0,26),messages:[]};chats.unshift(c);active=c.id;}
-  c.messages.push({role:'user',content:text});$('input').value='';$('input').style.height='auto';persist();
+  let c=chats.find(c=>c.id===active);if(!c){c={id:uid(),mode,title:text.slice(0,26),messages:[],...draftContext};chats.unshift(c);active=c.id;}
+  c.messages.push({role:'user',content:text,images:window.imageComposer?.take()||[]});$('input').value='';$('input').style.height='auto';persist();
   if(mode==='agent')runCodeAgent(c);else if(isImageModel(config.model))runImage(c,text);else run(c);
 };
 $('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('composer').requestSubmit();}};$('input').oninput=()=>{$('input').style.height='auto';$('input').style.height=Math.min($('input').scrollHeight,200)+'px';};
-$('stop').onclick=()=>{const task=runsByChat.get(active);if(task)api.stop(task.id).catch(e=>showError(e.message));};function newChat(){active=null;refreshActivity();render();$('input').focus();}$('newChat').onclick=newChat;$('search').oninput=renderHistory;
+$('stop').onclick=()=>{const task=runsByChat.get(active);if(task)stopTask(task).catch(e=>showError(e.message));};function newChat(){window.imageComposer?.clear();active=null;draftContext={};refreshActivity();render();$('input').focus();}$('newChat').onclick=newChat;$('search').oninput=renderHistory;
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key.toLowerCase()==='n'){e.preventDefault();newChat();}});
 document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>{$('input').value=b.dataset.prompt;$('input').focus();});
 $('themeButton').onclick=()=>{document.body.classList.toggle('dark');const theme=document.body.classList.contains('dark')?'dark':'light';localStorage.setItem('theme',theme);localStorage.setItem('nextchat-shell-theme',theme);};$('collapse').onclick=()=>{document.body.classList.add('collapsed');$('expand').hidden=false;};$('expand').onclick=()=>{document.body.classList.remove('collapsed');$('expand').hidden=true;};
@@ -311,38 +330,101 @@ $('apiKey').oninput=()=>{$('keyHint').textContent=$('apiKey').value?'新 Key 尚
 $('loadModels').onclick=()=>settingAction(async()=>{availableModels=[...new Set(await api.models(formData()))];$('modelHelp').textContent=availableModels.length?`共 ${availableModels.length} 个模型；点击 ▾ 查看全部，或输入关键字筛选。`:'模型列表为空；也可以手动填写模型名称。';$('settingsStatus').className='success';$('settingsStatus').textContent=availableModels.length?`已获取 ${availableModels.length} 个模型，列表可滚动查看。`:'模型列表为空，请向管理员获取模型名称。';if(availableModels.length)openModelOptions();else closeModelOptions();},'正在获取模型列表…');
 $('testConnection').onclick=()=>{if(isImageModel(formData().model)){$('settingsStatus').className='';$('settingsStatus').textContent='图片模型无法用文字聊天测试；请保存设置后输入图片描述进行验证。';return;}settingAction(async()=>{$('settingsStatus').textContent=await api.test(formData());$('settingsStatus').className='success';},'正在连接内网模型，请稍候…');};
 $('settingsForm').onsubmit=e=>{e.preventDefault();settingAction(async()=>{applyConfig(await api.saveConfig(formData()));$('apiKey').value='';$('settings').close();$('notice').textContent='连接设置已保存。可以开始聊天。';render();$('input').focus();},'正在加密保存…');};
-$('clearHistory').onclick=async()=>{if(runsById.size)return;if(await api.confirm('清空本机所有聊天记录？此操作无法撤销。')){chats=[];active=null;persist();refreshActivity();render();$('settingsStatus').textContent='聊天记录已清空。';}};
+$('clearHistory').onclick=async()=>{if(runsById.size)return;if(await confirmAction({title:'清空所有聊天记录？',message:'本机的全部对话及消息将被删除，此操作无法撤销。',confirmLabel:'清空记录',danger:true})){if(runsById.size){showError('请等待运行中的任务结束后再清空记录。');return;}chats=[];active=null;persist();refreshActivity();render();$('settingsStatus').textContent='聊天记录已清空。';}};
 render();api.config().then(c=>{applyConfig(c);if(!c.model)openSettings();}).catch(e=>showError(e.message));
 
+function workspaceKey(info){return JSON.stringify([info?.kind,info?.display,info?.root]);}
 function updateWorkspace(info){
   workspaceInfo=info||null;agentWorkspace=info?.display||'本机电脑';
+  const name=info?.kind==='remote'?`远程 · ${info.host}`:info?.kind==='local'?agentWorkspace.replaceAll(String.fromCharCode(92),'/').split('/').pop():'本机电脑';
   $('agentWorkspaceKind').textContent=info?.kind==='remote'?'Codex · 远程项目':info?.kind==='local'?'Codex · 本地项目':'Codex · 本机电脑';
-  $('agentWorkspacePath').textContent=info?.kind==='computer'?`当前系统盘：${info.root}`:agentWorkspace;
+  $('agentWorkspacePath').textContent=info?.kind==='computer'?`系统盘：${info.root}`:agentWorkspace;
   $('agentWorkspacePath').title=agentWorkspace;
-  $('workspaceButton').textContent=info?.kind==='remote'?`远程 · ${info.host}`:info?.kind==='local'?agentWorkspace.replaceAll(String.fromCharCode(92),'/').split('/').pop():'本机电脑';
-  $('workspaceButton').title=agentWorkspace+' · 点击切换工作对象';
+  $('workspaceName').textContent=name;
+  $('workspaceButton').title=agentWorkspace+' · 查看状态或切换工作对象';
+  $('workspaceCurrentName').textContent=name;
+  $('workspaceCurrentPath').textContent=info?.kind==='remote'?info.display:info?.root||'正在读取…';
   $('disconnectRemote').hidden=info?.kind!=='remote';
+  $('openWorkspaceFolder').hidden=info?.kind==='remote';
+  renderWorkspaceActivity();
 }
-api.onWorkspace(updateWorkspace);
-const computerSection=document.createElement('section');computerSection.className='workspace-computer';
-const computerHeading=document.createElement('h3');computerHeading.textContent='本机电脑';
-const computerDescription=document.createElement('p');computerDescription.textContent='直接处理这台电脑的系统任务，例如检查和清理 C 盘；无需填写 SSH。';
-const computerButton=document.createElement('button');computerButton.id='useLocalComputer';computerButton.type='button';computerButton.textContent='使用本机电脑';
-computerSection.append(computerHeading,computerDescription,computerButton);
-$('workspaces').querySelector('.workspace-dialog-body').prepend(computerSection);
-$('sidebar').querySelector('.projects-label').textContent='工作对象';
-$('workspaces').querySelector('.settings-top h2').textContent='切换工作对象';
-$('workspaces').querySelector('.settings-top p').textContent='默认使用本机电脑；需要处理项目或远程机器时再切换。';
-$('chooseWorkspace').textContent='切换工作对象';
+function renderWorkspaceActivity(){
+  const tasks=[...runsById.values()].filter(run=>run.type==='agent'),locked=tasks.length>0;
+  const waiting=!!approvalRequest;
+  $('workspaceState').textContent=waiting?'等待操作确认':locked?`${tasks.length} 个任务运行中`:'就绪 · 点击管理';
+  $('workspaceHealth').textContent=workspaceActionPending?'正在切换…':waiting?'等待确认':locked?'任务运行中':'就绪';
+  $('workspaceRunBadge').textContent=waiting?'等待确认':locked?`${tasks.length} 个任务运行中`:'';
+  $('pendingApprovalButton').hidden=!waiting;
+  $('workspaceTaskPanel').hidden=!locked;
+  $('workspaceTaskCount').textContent=String(tasks.length);
+  $('workspaceLockReason').textContent='任务正在使用当前工作对象。你可以查看详情、处理确认或停止任务；全部结束后即可切换。';
+  $('workspaceTasks').replaceChildren();
+  for(const task of tasks){
+    const row=document.createElement('div');row.className='workspace-task';
+    const description=document.createElement('div'),title=document.createElement('strong'),status=document.createElement('small');
+    title.textContent=chats.find(c=>c.id===task.chatId)?.title||'Agent 任务';
+    status.textContent=approvalRequest?.taskId===task.id?'等待你确认下一步操作':task.status;
+    description.append(title,status);
+    const view=document.createElement('button');view.type='button';view.textContent='查看任务';view.onclick=()=>focusWorkspaceTask(task);
+    row.append(description,view);
+    if(approvalRequest?.taskId===task.id){const approve=document.createElement('button');approve.type='button';approve.textContent='处理确认';approve.onclick=revealApproval;row.append(approve);}
+    const stop=document.createElement('button');stop.type='button';stop.textContent='停止';stop.onclick=async()=>{stop.disabled=true;stop.textContent='正在停止';try{await stopTask(task);}catch(e){workspaceFeedback(e.message);stop.disabled=false;}};row.append(stop);
+    $('workspaceTasks').append(row);
+  }
+  for(const id of ['pickLocalWorkspace','connectRemote','disconnectRemote'])$(id).disabled=locked||workspaceActionPending;
+  const computerBlocked=(locked&&workspaceInfo?.kind!=='computer')||workspaceActionPending;
+  for(const id of ['useLocalComputer','inspectComputerStorage','inspectComputerEnvironment'])$(id).disabled=computerBlocked;
+  $('useLocalComputer').textContent=workspaceInfo?.kind==='computer'?'在本机开始新任务':'切换到本机电脑';
+}
+function workspaceFeedback(message){$('workspaceFeedback').textContent=message;}
+function selectWorkspaceTab(kind,focus=false){
+  document.querySelectorAll('[data-workspace-tab]').forEach(tab=>{
+    const selected=tab.dataset.workspaceTab===kind;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+    $(tab.getAttribute('aria-controls')).hidden=!selected;if(selected&&focus)tab.focus();
+  });
+}
 function openWorkspaces(){
-  if(hasAgentWork())return;
+  workspaceFeedback('');
   $('remoteStatus').textContent=workspaceInfo?.kind==='remote'?`已连接：${workspaceInfo.display}`:'';
+  selectWorkspaceTab(workspaceInfo?.kind||'computer');renderWorkspaceActivity();
   if(!$('workspaces').open)$('workspaces').showModal();
 }
-async function chooseWorkspace(){
-  try{const previous=agentWorkspace,info=await api.chooseAgentWorkspace();updateWorkspace(info);if(info?.kind==='local'){$('workspaces').close();await setMode('agent');if(previous!==info.display)newChat();}return info;}
-  catch(error){showError(error.message);return null;}
+function revealApproval(){
+  if(!approvalRequest)return;
+  if($('workspaces').open)$('workspaces').close();
+  if(!$('agentApproval').open)$('agentApproval').show();
+  $('approvalDeny').focus();
 }
+async function focusWorkspaceTask(task){
+  $('workspaces').close();await setMode('agent');active=task.chatId;refreshActivity();render();scroll();
+}
+async function changeWorkspace(action){
+  if(workspaceActionPending)return null;
+  if(hasAgentWork()){workspaceFeedback('当前任务仍在使用此工作对象。请先处理确认，或在上方停止任务后切换。');return null;}
+  const previous=workspaceKey(workspaceInfo);workspaceActionPending=true;renderWorkspaceActivity();workspaceFeedback('正在准备工作对象…');
+  try{
+    const info=await action();updateWorkspace(info);
+    if(previous!==workspaceKey(info)){$('workspaces').close();await setMode('agent');newChat();}
+    workspaceFeedback(previous===workspaceKey(info)?'工作对象未变更。':'');return info;
+  }catch(error){workspaceFeedback(error.message);return null;}
+  finally{workspaceActionPending=false;renderWorkspaceActivity();}
+}
+async function chooseWorkspace(){return changeWorkspace(()=>api.chooseAgentWorkspace());}
+async function startComputerTask(prompt=''){
+  if(workspaceInfo?.kind!=='computer'&&!await changeWorkspace(()=>api.useLocalComputer()))return;
+  $('workspaces').close();await setMode('agent');newChat();
+  $('input').value=prompt;$('input').dispatchEvent(new Event('input'));$('input').focus();
+}
+api.onWorkspace(updateWorkspace);
+api.agentWorkspace().then(updateWorkspace).catch(e=>workspaceFeedback(e.message));
+document.querySelectorAll('[data-workspace-tab]').forEach(tab=>{
+  tab.onclick=()=>selectWorkspaceTab(tab.dataset.workspaceTab);
+  tab.onkeydown=event=>{const tabs=[...document.querySelectorAll('[data-workspace-tab]')],index=tabs.indexOf(tab);let next;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();selectWorkspaceTab(tabs[next].dataset.workspaceTab,true);};
+});
+$('copyWorkspacePath').onclick=async()=>{try{await api.copy(workspaceInfo?.root||'');workspaceFeedback('路径已复制。');}catch(e){workspaceFeedback(e.message);}};
+$('openWorkspaceFolder').onclick=async()=>{try{await api.openWorkspaceFolder();workspaceFeedback('已在文件资源管理器中打开。');}catch(e){workspaceFeedback(e.message);}};
+$('inspectComputerStorage').onclick=()=>startComputerTask('请检查本机系统盘的空间占用，列出可清理项目和预计可释放空间，先不要删除文件。');
+$('inspectComputerEnvironment').onclick=()=>startComputerTask('请检查本机 Python、Node.js、Git 的安装位置与版本，汇总环境问题和修复建议。');
 async function setMode(next){
   mode=next;document.body.classList.toggle('agent-mode',mode==='agent');
   $('notice').textContent='';
@@ -360,9 +442,10 @@ async function setMode(next){
 }
 ['railHome'].forEach(id=>$(id).onclick=newChat);$('chatMode').onclick=()=>setMode('chat');$('workMode').onclick=()=>setMode('agent');
 ['railSettings','composerSettings'].forEach(id=>$(id).onclick=openSettings);
-$('workspaceButton').onclick=openWorkspaces;$('chooseWorkspace').onclick=openWorkspaces;$('pickLocalWorkspace').onclick=chooseWorkspace;
-$('useLocalComputer').onclick=async()=>{try{const previous=agentWorkspace;const info=await api.useLocalComputer();updateWorkspace(info);$('workspaces').close();await setMode('agent');if(previous!==info.display)newChat();}catch(error){showError(error.message);}};
+$('workspaceHeading').onclick=openWorkspaces;$('workspaceButton').onclick=openWorkspaces;$('chooseWorkspace').onclick=openWorkspaces;$('pickLocalWorkspace').onclick=chooseWorkspace;
+$('useLocalComputer').onclick=()=>startComputerTask();
 $('closeWorkspaces').onclick=()=>$('workspaces').close();
+$('workspaces').addEventListener('close',()=>{$('remotePassword').value='';$('remotePassphrase').value='';});
 function updateRemoteFields(){
   const auth=$('remoteAuth').value;
   $('remotePasswordRow').hidden=auth!=='password';$('remoteKeyRow').hidden=auth!=='key';
@@ -372,17 +455,52 @@ function updateRemoteFields(){
 $('remoteAuth').onchange=updateRemoteFields;$('remoteOS').onchange=updateRemoteFields;updateRemoteFields();
 $('pickRemoteKey').onclick=async()=>{try{$('remoteKeyPath').value=await api.chooseRemoteKey();}catch(error){showError(error.message);}};
 $('remoteForm').onsubmit=async event=>{
-  event.preventDefault();if(hasAgentWork())return;
-  $('connectRemote').disabled=true;$('remoteStatus').textContent='正在连接 SSH 并核验项目路径…';
-  try{
-    const info=await api.connectRemote({host:$('remoteHost').value.trim(),port:$('remotePort').value,username:$('remoteUser').value.trim(),os:$('remoteOS').value,auth:$('remoteAuth').value,root:$('remoteRoot').value.trim(),password:$('remotePassword').value,keyPath:$('remoteKeyPath').value,passphrase:$('remotePassphrase').value});
-    const previous=agentWorkspace;$('remotePassword').value='';$('remotePassphrase').value='';updateWorkspace(info);$('workspaces').close();await setMode('agent');if(previous!==info.display)newChat();$('notice').textContent=`已连接 ${info.display}`;
-  }catch(error){$('remoteStatus').textContent=error.message;showError(error.message);}
-  finally{$('connectRemote').disabled=false;}
+  event.preventDefault();
+  $('remoteStatus').textContent='正在连接 SSH 并核验项目路径…';
+  const info=await changeWorkspace(()=>api.connectRemote({host:$('remoteHost').value.trim(),port:$('remotePort').value,username:$('remoteUser').value.trim(),os:$('remoteOS').value,auth:$('remoteAuth').value,root:$('remoteRoot').value.trim(),password:$('remotePassword').value,keyPath:$('remoteKeyPath').value,passphrase:$('remotePassphrase').value}));
+  $('remoteStatus').textContent=info?.kind==='remote'?`已连接：${info.display}`:'';
+  if(info){$('remotePassword').value='';$('remotePassphrase').value='';}
 };
-$('disconnectRemote').onclick=async()=>{try{const previous=agentWorkspace;const info=await api.disconnectRemote();updateWorkspace(info);if(previous!==info.display)newChat();$('remoteStatus').textContent='已断开远程连接，当前使用本机电脑。';}catch(error){showError(error.message);}};
+$('disconnectRemote').onclick=()=>changeWorkspace(()=>api.disconnectRemote());
 $('brandSwitcher').onclick=()=>{const opening=$('brandMenu').hidden;$('brandMenu').hidden=!opening;$('brandSwitcher').setAttribute('aria-expanded',String(opening));};
 $('brandChat').onclick=()=>setMode('chat');$('brandCodex').onclick=()=>setMode('agent');
 document.addEventListener('pointerdown',event=>{if(!event.target.closest('#brandSwitcher')&&!event.target.closest('#brandMenu')){$('brandMenu').hidden=true;$('brandSwitcher').setAttribute('aria-expanded','false');}});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){$('brandMenu').hidden=true;$('brandSwitcher').setAttribute('aria-expanded','false');}});
 $('railTheme').onclick=()=>$('themeButton').click();$('railSearch').onclick=()=>{document.body.classList.remove('collapsed');$('search').focus();};$('railHistory').onclick=()=>document.body.classList.remove('collapsed');$('titleSidebar').onclick=()=>document.body.classList.toggle('collapsed');['minimize','maximize','closeWindow'].forEach(id=>$(id).onclick=()=>api.windowAction(id));
+
+function renderChatContext(){
+ const host=$('conversationContext');if(!host)return;
+ host.replaceChildren();const context=chats.find(c=>c.id===active)||draftContext;
+ const items=[...(context.botId?[{kind:'bot',id:context.botId,name:toolsCatalog.bots.find(item=>item.id===context.botId)?.name||'Bot 已删除'}]:[]),...(context.skillIds||[]).map(id=>({kind:'skill',id,name:toolsCatalog.skills.find(item=>item.id===id)?.name||'Skill 已删除'}))];
+ for(const item of items){const chip=document.createElement('button');chip.type='button';chip.textContent=(item.kind==='bot'?'Bot · ':'Skill · ')+item.name+' ×';chip.title='移除，下次提问不再使用';chip.disabled=busy;chip.onclick=()=>{if(item.kind==='bot')delete context.botId;else context.skillIds=context.skillIds.filter(id=>id!==item.id);persist();renderChatContext();};host.append(chip);}host.hidden=!items.length;
+}
+async function refreshToolsCatalog(){try{toolsCatalog=await api.toolsSnapshot();renderChatContext();}catch{}}
+api.onToolsChange(refreshToolsCatalog);refreshToolsCatalog();
+window.addEventListener('use-local-bot',async event=>{
+ await refreshToolsCatalog();await setMode('chat');newChat();draftContext={botId:event.detail,skillIds:[]};renderChatContext();$('input').focus();
+});
+window.addEventListener('use-local-skill',async event=>{
+ await refreshToolsCatalog();if(busy)newChat();const context=chats.find(c=>c.id===active)||draftContext;context.skillIds=[...new Set([...(context.skillIds||[]),event.detail])];persist();renderChatContext();$('input').focus();
+});
+window.addEventListener('open-local-result',async event=>{
+ await refreshToolsCatalog();const result=toolsCatalog.results.find(item=>item.id===event.detail);if(!result)return;
+ await setMode('chat');const c={id:uid(),mode:'chat',title:'定时任务 · '+result.name,messages:[{role:'user',content:result.name},{role:'assistant',content:result.output||result.error||'任务尚未完成'}]};chats.unshift(c);active=c.id;persist();refreshActivity();render();scroll();
+});
+
+async function stopTask(task){task.cancelled=true;try{await api.stop(task.id);}catch(error){task.cancelled=false;throw error;}}
+function clearActivity(id){window.activityNotifications?.remove(id);api.dismissActivity?.(id).catch(()=>{});}
+function showActivity(data,desktop=true){
+ window.activityNotifications?.push({...data,persistent:data.kind==='approval',actionLabel:data.kind==='approval'?'查看并授权':'查看内容',onAction:()=>openActivity(data)});
+ if(desktop)api.notifyActivity?.(data).catch(()=>{});
+}
+async function openActivity(data){
+ if($('confirmDialog')?.open){$('confirmDialog').addEventListener('close',()=>openActivity(data),{once:true});return;}
+ if(data.approvalId&&approvalRequest?.id!==data.approvalId){clearActivity(data.id);return;}
+ document.querySelectorAll('dialog[open]').forEach(dialog=>{if(dialog.id!=='agentApproval')dialog.close();});
+ if(!data.approvalId&&$('agentApproval').open)$('agentApproval').close();
+ if(data.chatId){const c=chats.find(item=>item.id===data.chatId);if(c){if(mode!==(c.mode||'chat'))await setMode(c.mode||'chat');active=c.id;c.unread=false;refreshActivity();render();scroll();}else if(!data.approvalId){$('notice').textContent='这段对话已删除。';return;}}
+ if(data.approvalId)revealApproval();
+ else if(data.resultId)window.dispatchEvent(new CustomEvent('open-local-result',{detail:data.resultId}));
+}
+api.onActivityOpen?.(openActivity);
+api.onActivityNotice?.(data=>showActivity(data,false));
